@@ -2,12 +2,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 import requests
-from sharia import SHARIA_CACHE, ShariaFilter, ShariaReport, fetch_fundamentals
+from sharia import EXCLUDED, SHARIA_CACHE, ShariaFilter, ShariaReport, fetch_fundamentals
 SCREENER = 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true'
 DEFAULT_MIN, DEFAULT_MAX = (0.5, 10.0)
 DEFAULT_LIMIT = 400
 MIN_VOLUME = 500000
-EXCLUDED = ('bank', 'insurance', 'savings institution', 'finance', 'lending', 'mortgage', 'investment', 'real estate investment trust', 'beer', 'wine', 'liquor', 'distiller', 'tobacco', 'cigarette', 'casino', 'gaming', 'gambling', 'lottery', 'racetrack')
 EXCLUDED_SYMBOLS = {'AGCC', 'CLOV'}
 SHARE_NAMES = ('common stock', 'ordinary share', 'american depositary', 'class a', 'class b')
 NOT_SHARES = ('warrant', 'right', 'unit', 'preferred', 'notes', 'debenture', 'depositary share representing')

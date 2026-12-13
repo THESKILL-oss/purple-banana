@@ -2,12 +2,14 @@ import json
 import logging
 import time
 import zlib
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 import pandas as pd
 log = logging.getLogger('sharia')
 SHARIA_LIMITS = {'debt': ('الدين اللي عليه فايدة / القيمة السوقية', 30), 'cash': ('الكاش والأوراق اللي عليها فايدة / القيمة السوقية', 30), 'interest_income': ('دخل الفوايد / إجمالي الإيرادات', 5)}
+EXCLUDED = ('bank', 'insurance', 'savings institution', 'finance', 'lending', 'mortgage', 'investment', 'real estate investment trust', 'beer', 'wine', 'liquor', 'distiller', 'tobacco', 'cigarette', 'casino', 'gaming', 'gambling', 'lottery', 'racetrack', 'financial services', 'reit', 'brewer', 'healthcare plans', 'credit services')
 SHARIA_FIELDS = ('market_cap', 'debt', 'cash', 'interest_income', 'revenue')
 SHARIA_CACHE = 'sharia.json'
 SHARIA_REFRESH = pd.Timedelta(days=7)
@@ -38,7 +40,12 @@ def failing_ratio(data: dict | None) -> tuple[str, float] | None:
             return (name, figures[name] / bases[name] * 100)
     return None
 
-def fundamentals_from_yahoo(ticker) -> dict:
+@lru_cache
+def _per_dollar(currency: str) -> float | None:
+    import yfinance as yf
+    return _number(yf.Ticker(f'{currency}=X').info.get('regularMarketPrice'))
+
+def fundamentals_from_yahoo(ticker, per_dollar=_per_dollar) -> dict:
     info = ticker.info or {}
     statement = ticker.income_stmt
     columns = sorted(statement.columns, reverse=True) if statement is not None else []
@@ -49,7 +56,15 @@ def fundamentals_from_yahoo(ticker) -> dict:
     column = next((c for c in columns if line(c, *revenue_labels) is not None), columns[0] if columns else None)
     revenue = line(column, *revenue_labels) if column is not None else None
     interest = line(column, 'Interest Income', 'Interest Income Non Operating') if column is not None else None
-    return {'market_cap': _number(info.get('marketCap')), 'debt': _number(info.get('totalDebt')), 'cash': _number(info.get('totalCash')), 'interest_income': interest, 'revenue': revenue if revenue is not None else _number(info.get('totalRevenue'))}
+    if interest is None and column is not None and ((net := line(column, 'Net Interest Income')) is not None):
+        interest = max(0.0, net + abs(line(column, 'Interest Expense') or 0))
+    debt, cash = (_number(info.get('totalDebt')), _number(info.get('totalCash')))
+    currency = info.get('financialCurrency')
+    if currency and currency != 'USD':
+        rate = per_dollar(currency)
+        debt, cash = (v / rate if v is not None and rate else None for v in (debt, cash))
+    business = f"{info.get('sector') or ''} {info.get('industry') or ''}".strip()
+    return {'market_cap': _number(info.get('marketCap')), 'debt': debt, 'cash': cash, 'interest_income': interest, 'revenue': revenue if revenue is not None else _number(info.get('totalRevenue')), **({'business': business} if business else {})}
 
 def fetch_fundamentals(symbol: str) -> dict:
     import yfinance as yf
@@ -72,6 +87,8 @@ def _verdict_of(entry) -> ShariaVerdict | None:
     figures = entry.get('fundamentals') if isinstance(entry, dict) else None
     if not isinstance(figures, dict):
         return None
+    if any((word in str(entry.get('business', '')).lower() for word in EXCLUDED)):
+        return ShariaVerdict('dropped', 'activity')
     try:
         failed = failing_ratio(figures)
     except ValueError:
@@ -129,6 +146,8 @@ class ShariaFilter:
         try:
             if 'retry_at' in entry:
                 return self.now >= pd.Timestamp(entry['retry_at'])
+            if 'business' not in entry:
+                return True
             return self.now >= pd.Timestamp(entry['fetched']) + SHARIA_REFRESH + _jitter(symbol)
         except (KeyError, TypeError, ValueError):
             return True
@@ -141,7 +160,7 @@ class ShariaFilter:
         figures = {name: _number((data or {}).get(name)) for name in SHARIA_FIELDS}
         if all((v is None for v in figures.values())):
             raise ValueError('the source returned no figures')
-        self.cache[symbol] = {'fetched': self.now.isoformat(), 'fundamentals': figures, 'ratios': _ratios(figures)}
+        self.cache[symbol] = {'fetched': self.now.isoformat(), 'fundamentals': figures, 'ratios': _ratios(figures), 'business': str(data.get('business', ''))}
         self.changed = True
 
     def _record_error(self, symbol: str, error: Exception) -> None:
@@ -198,6 +217,9 @@ class ShariaFilter:
             elif verdict.status == 'missing':
                 self.report.missing += 1
                 log.warning('sharia_data_missing %s', symbol)
+            elif verdict.ratio == 'activity':
+                self.report.dropped += 1
+                log.info('sharia_dropped %s activity', symbol)
             elif verdict.status == 'dropped':
                 self.report.dropped += 1
                 log.info('sharia_dropped %s %s %.1f%% (limit %d%%)', symbol, verdict.ratio, verdict.percent, SHARIA_LIMITS[verdict.ratio][1])

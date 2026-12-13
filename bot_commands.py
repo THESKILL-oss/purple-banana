@@ -45,6 +45,8 @@ def _toggle_mc(settings_path: Path) -> str:
 
 def _why_dropped(settings_path: Path, symbol: str) -> list[str]:
     verdict = sharia_verdict(settings_path, symbol)
+    if verdict and verdict.ratio == 'activity':
+        return ['فلتر AAOIFI كان شايله: نشاط الشركة مش حلال']
     if verdict and verdict.status == 'dropped':
         label, limit = SHARIA_LIMITS[verdict.ratio]
         return [f'فلتر AAOIFI كان شايله: {label} = {verdict.percent:.1f}% (الحد {limit}%)']
