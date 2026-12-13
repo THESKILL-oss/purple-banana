@@ -1,0 +1,119 @@
+# Radar watchlist: one US ticker per line. Lines starting with # and blank lines are ignored,
+# and so is anything after a # on a ticker line. Add, remove or swap tickers freely, then rerun.
+#
+# IMPORTANT: this list is a STARTING POINT, not a Shariah (halal) screening. It was picked from large,
+# lower-debt companies outside the obvious prohibited sectors (banks, insurance, alcohol, gambling...),
+# but nobody has screened it for you. Check every ticker against your own screener (business activity,
+# debt, cash and interest income ratios) before trading it, and replace the ones that fail.
+
+# Technology
+AAPL
+MSFT
+NVDA
+GOOGL
+META
+AVGO
+AMD
+QCOM
+TXN
+ADBE
+CRM
+CSCO
+INTC
+MU
+AMAT
+LRCX
+KLAC
+ADI
+NXPI
+MCHP
+ON
+SNPS
+CDNS
+INTU
+NOW
+PANW
+FTNT
+CRWD
+ADSK
+WDAY
+DDOG
+ANET
+MRVL
+MPWR
+KEYS
+TER
+SWKS
+TSM
+ASML
+
+# Health care
+JNJ
+PFE
+MRK
+LLY
+ABT
+TMO
+DHR
+ISRG
+SYK
+BSX
+MDT
+EW
+ZTS
+REGN
+VRTX
+IDXX
+ALGN
+DXCM
+RMD
+A
+IQV
+
+# Consumer
+TSLA
+AMZN
+NKE
+COST
+HD
+LOW
+TJX
+ROST
+LULU
+ORLY
+PG
+CL
+EL
+DECK
+POOL
+AZO
+KMB
+
+# Industrials
+CAT
+DE
+HON
+ADP
+PAYX
+FAST
+ODFL
+CTAS
+VRSK
+ROK
+EMR
+ETN
+GWW
+
+# Energy
+XOM
+CVX
+COP
+SLB
+EOG
+
+# Materials
+LIN
+SHW
+APD
+ECL
+NUE

@@ -1,0 +1,107 @@
+name: radar
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "test pass: sends nothing"
+        type: boolean
+        default: false
+      force:
+        description: "run a pass even outside market hours"
+        type: boolean
+        default: false
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Market hours?
+        id: hours
+        run: |
+          h=$(TZ=America/New_York date +%H%M); d=$(TZ=America/New_York date +%u)
+          in_hours() { [ "$h" -ge 0800 ] && [ "$h" -le 2029 ]; }
+          if [ "${{ inputs.force }}" = "true" ] || [ "${{ inputs.dry }}" = "true" ] || { [ "$d" -le 5 ] && in_hours; }; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "outside market hours ($d $h New York), nothing to do"; echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.hours.outputs.run == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.hours.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        if: steps.hours.outputs.run == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Restore sent-alert memory
+        if: steps.hours.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: radar-state-${{ github.run_id }}
+          restore-keys: radar-state-
+
+      - name: Seed memory on the first run
+        if: steps.hours.outputs.run == 'true'
+        env:
+          STATE_SEED: ${{ secrets.STATE_SEED }}
+        run: |
+          mkdir -p state
+          if [ ! -f state/sent.json ]; then
+            if [ -z "$STATE_SEED" ]; then echo "::error::no sent-alert memory and no STATE_SEED"; exit 1; fi
+            printf %s "$STATE_SEED" | base64 -d | tar -xz -C state
+          fi
+
+      - name: Scan and send
+        if: steps.hours.outputs.run == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then echo "::error::TELEGRAM_BOT_TOKEN secret is missing"; exit 1; fi
+          if [ "${{ inputs.dry }}" = "true" ]; then TELEGRAM_BOT_TOKEN= python runner.py --universe --delay 0.3; elif [ "${{ inputs.force }}" = "true" ]; then python runner.py --universe --delay 0.3; else python runner.py --universe --market-hours --delay 0.3; fi
+
+      - name: Send the day's summary after extended hours (once a day)
+        if: steps.hours.outputs.run == 'true' && inputs.dry != true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          today=$(TZ=America/New_York date +%F); h=$(TZ=America/New_York date +%H%M)
+          if [ "$h" -ge 2000 ] && [ -f log.html ] && [ "$(cat state/log_sent_date.txt 2>/dev/null)" != "$today" ]; then
+            cp log.html "radar-$today.html"
+            python notify.py send-log "radar-$today.html" log.txt && echo "$today" > state/log_sent_date.txt
+          fi
+
+      - name: Save sent-alert memory
+        if: always() && steps.hours.outputs.run == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: radar-state-${{ github.run_id }}
+
+      - name: Tell the developer the run failed
+        if: failure() || cancelled()  # a run that hits timeout-minutes counts as cancelled
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_ADMIN_CHAT_ID" ]; then echo "TELEGRAM_ADMIN_CHAT_ID is empty, skipping the failure notice"; exit 0; fi
+          text=$(printf '%s\n%s' 'رادار: التشغيل فشل.' "$RUN_URL")
+          curl -sS --max-time 20 -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$TELEGRAM_ADMIN_CHAT_ID" \
+            --data-urlencode "text=$text"
