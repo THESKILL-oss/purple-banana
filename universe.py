@@ -8,6 +8,7 @@ DEFAULT_MIN, DEFAULT_MAX = (0.5, 10.0)
 DEFAULT_LIMIT = 400
 MIN_VOLUME = 500000
 EXCLUDED = ('bank', 'insurance', 'savings institution', 'finance', 'lending', 'mortgage', 'investment', 'real estate investment trust', 'beer', 'wine', 'liquor', 'distiller', 'tobacco', 'cigarette', 'casino', 'gaming', 'gambling', 'lottery', 'racetrack')
+EXCLUDED_SYMBOLS = {'AGCC', 'CLOV'}
 SHARE_NAMES = ('common stock', 'ordinary share', 'american depositary', 'class a', 'class b')
 NOT_SHARES = ('warrant', 'right', 'unit', 'preferred', 'notes', 'debenture', 'depositary share representing')
 
@@ -30,6 +31,8 @@ def _is_plain_share(row: dict) -> bool:
     return any((word in name for word in SHARE_NAMES)) and (not any((word in name for word in NOT_SHARES)))
 
 def _is_excluded_business(row: dict) -> bool:
+    if str(row.get('symbol', '')).upper() in EXCLUDED_SYMBOLS:
+        return True
     text = f"{row.get('sector', '')} {row.get('industry', '')}".lower()
     return any((word in text for word in EXCLUDED))
 
