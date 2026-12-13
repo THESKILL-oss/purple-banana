@@ -4,7 +4,7 @@ from pathlib import Path
 import requests
 from sharia import EXCLUDED, SHARIA_CACHE, ShariaFilter, ShariaReport, fetch_fundamentals
 SCREENER = 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true'
-DEFAULT_MIN, DEFAULT_MAX = (0.5, 10.0)
+DEFAULT_MIN, DEFAULT_MAX = (0.5, 10000.0)
 DEFAULT_LIMIT = 400
 MIN_VOLUME = 500000
 EXCLUDED_SYMBOLS = {'AGCC', 'CLOV'}
