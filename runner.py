@@ -27,7 +27,7 @@ DEFAULT_STATE = HERE / 'state' / 'sent.json'
 DEFAULT_LOG = HERE / 'log.html'
 SETTINGS = HERE / 'state' / 'settings.json'
 CATCH_UP = pd.Timedelta(hours=4)
-RUN_HOURS = (pd.Timedelta(hours=9, minutes=30), pd.Timedelta(hours=20, minutes=30))
+RUN_HOURS = (pd.Timedelta(hours=4), pd.Timedelta(hours=20, minutes=30))
 DEFAULT_DELAY = 1.0
 DEFAULT_WORKERS = 8
 WARN_FAILED_SHARE = 0.1
@@ -227,6 +227,7 @@ def _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn
                 result.signals += [s for s in earlier.signals if _signal_key(s) not in known]
                 known = {_alert_key(a) for a in result.alerts}
                 result.alerts += [a for a in earlier.alerts if _alert_key(a) not in known]
+                result.log += [e for e in earlier.log if e.rule == 'entry_window' and e not in result.log]
             return _Outcome(symbol, candles, result)
         except Exception as error:
             return _Outcome(symbol, candles, error=error)
@@ -360,7 +361,7 @@ def main(argv: list[str] | None=None) -> None:
     ap.add_argument('--delay', type=float, default=DEFAULT_DELAY, help='seconds to wait between symbols')
     ap.add_argument('--workers', type=int, default=DEFAULT_WORKERS, help='symbols read and scanned at the same time, each worker on its own TradingView connection (1 = one after the other); --delay then applies per worker')
     ap.add_argument('--universe', action='store_true', help="scan every US stock in the user's price range (set on Telegram with /price) instead of the watchlist")
-    ap.add_argument('--market-hours', action='store_true', help='one pass only inside run hours (09:30-20:30 New York, weekdays); used by the cloud schedule')
+    ap.add_argument('--market-hours', action='store_true', help='one pass only inside run hours (04:00-20:30 New York, weekdays); used by the cloud schedule')
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace')

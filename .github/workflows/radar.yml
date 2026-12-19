@@ -25,7 +25,7 @@ jobs:
         id: hours
         run: |
           h=$(TZ=America/New_York date +%H%M); d=$(TZ=America/New_York date +%u)
-          in_hours() { [ "$h" -ge 0800 ] && [ "$h" -le 2029 ]; }
+          in_hours() { [ "$h" -ge 0400 ] && [ "$h" -le 2029 ]; }
           if [ "${{ inputs.force }}" = "true" ] || [ "${{ inputs.dry }}" = "true" ] || { [ "$d" -le 5 ] && in_hours; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

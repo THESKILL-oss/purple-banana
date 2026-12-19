@@ -26,7 +26,6 @@ class Signal:
     move_stop_price: float
     time: object
     log: list = field(default_factory=list)
-    in_trainer_window: bool = False
 
 @dataclass(frozen=True)
 class McAlert:

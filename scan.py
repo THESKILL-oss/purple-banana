@@ -13,7 +13,7 @@ from timeframes import CandleSet, session_close
 _DAY = dt.timedelta(days=1)
 _WINDOW = (dt.time(2, 15), dt.time(11, 0))
 
-def _in_trainer_window(moment: pd.Timestamp) -> bool:
+def _in_entry_window(moment: pd.Timestamp) -> bool:
     return _WINDOW[0] <= moment.tz_convert(NY).time() <= _WINDOW[1]
 
 def closed(bars: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
@@ -100,6 +100,8 @@ def scan(candles: CandleSet, now: pd.Timestamp, symbol: str='') -> ScanResult:
             started = full[full.index <= now]
             entries, signal = check_entry(label, started, closed(started, now), confirm[confirm.index <= now], closed(confirm, now), now, symbol, [*gates, *gate_rules], daily_closed)
             log += entries
-            if signal:
-                signals.append(dataclasses.replace(signal, in_trainer_window=_in_trainer_window(signal.time)))
+            if signal and _in_entry_window(signal.time):
+                signals.append(signal)
+            elif signal:
+                log.append(LogEntry(week=None, day=None, kind='condition', rule='entry_window', passed=False, bias=None, detail='', symbol=symbol, timeframe=label.lower(), reason='outside_entry_window', facts={'time': signal.time}))
     return ScanResult(signals=signals, log=log, alerts=alerts)

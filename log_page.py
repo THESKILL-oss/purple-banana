@@ -9,7 +9,7 @@ from sources import NY
 _CONFIRMATION_OF = {'30m': 'h2', '15m': 'h1'}
 _MAX_IN_TEXT = 6
 _MAX_MESSAGE = 4096
-_WHY = {'no_trade_6_1': 'فاتت 7 شمعات من غير ما السعر يطلع', 'no_trade_6_3': 'السهم وصل قمة أو قاع يومي، والنموذج ده مش مسموح هناك', 'no_trade_6_4': 'شمعة 2 كانت هابطة قوية ومفيش شمعة صاعدة ابتلعتها', 'no_trade_6_5': 'شمعة 3 قفلت فوق فجوة هابطة', 'no_trade_6_7': 'قاع شمعة 1 اتلمس قبل شمعة 3', 'no_confirmation_candles': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm_after_candle_3': 'لسه مفيش تأكيد على الفريم الصغير', 'price_reached_candle_2_high': 'السعر وصل قمة شمعة 2 قبل التأكيد', 'next_candle_not_open': 'مستني الشمعة الجاية تفتح', 'entry_not_above_stop': 'سعر الدخول طلع تحت الوقف', 'stale': 'وقت الدخول فات'}
+_WHY = {'no_trade_6_1': 'فاتت 7 شمعات من غير ما السعر يطلع', 'no_trade_6_3': 'السهم وصل قمة أو قاع يومي، والنموذج ده مش مسموح هناك', 'no_trade_6_4': 'شمعة 2 كانت هابطة قوية ومفيش شمعة صاعدة ابتلعتها', 'no_trade_6_5': 'شمعة 3 قفلت فوق فجوة هابطة', 'no_trade_6_7': 'قاع شمعة 1 اتلمس قبل شمعة 3', 'no_confirmation_candles': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm_after_candle_3': 'لسه مفيش تأكيد على الفريم الصغير', 'price_reached_candle_2_high': 'السعر وصل قمة شمعة 2 قبل التأكيد', 'next_candle_not_open': 'مستني الشمعة الجاية تفتح', 'entry_not_above_stop': 'سعر الدخول طلع تحت الوقف', 'stale': 'وقت الدخول فات', 'outside_entry_window': 'وقت الدخول برّه 2:15 لحد 11:00 بتوقيت نيويورك'}
 
 def _ny_date(moment) -> str:
     t = pd.Timestamp(moment)
@@ -44,7 +44,7 @@ def _near_misses(result: ScanResult, date: str) -> dict:
             continue
         if e.rule.startswith('no_trade_'):
             found[key] = e.rule
-        elif e.rule in ('confirmation', 'entry'):
+        elif e.rule in ('confirmation', 'entry', 'entry_window'):
             found[key] = e.reason
     return {f'{s}|{tf}': {'symbol': s, 'timeframe': tf, 'why': why} for (s, tf), why in found.items() if why}
 

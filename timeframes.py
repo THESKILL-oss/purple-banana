@@ -1,6 +1,5 @@
 import datetime as dt
 from dataclasses import dataclass, field
-import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr, USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday, sunday_to_monday
 from sources import NY, CandleSource
@@ -26,13 +25,6 @@ def session_is_open(moment: pd.Timestamp) -> bool:
     if day.weekday() >= 5 or len(_NYSEHolidays().holidays(day, day)):
         return False
     return SESSION_OPEN <= local - local.normalize() < session_close(day.date())
-
-def during_session(candles: pd.DataFrame) -> np.ndarray:
-    flags = []
-    for start, hours in zip(candles.index, candles['hours'] if len(candles) else []):
-        since = start - start.normalize()
-        flags.append(since < session_close(start.date()) and since + pd.Timedelta(hours=hours) > SESSION_OPEN)
-    return np.array(flags, dtype=bool)
 
 def extended_close(day: dt.date) -> pd.Timedelta:
     return EXTENDED_EARLY_CLOSE if session_close(day) == EARLY_CLOSE else EXTENDED_CLOSE

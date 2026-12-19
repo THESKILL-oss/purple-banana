@@ -4,10 +4,9 @@ import dls
 import no_trade
 from scan_result import LogEntry, Signal
 from spm import find_spms
-from timeframes import during_session
 MODELS = {'H2': ('30m', 0.77, 0.83), 'H1': ('15m', 1.04, 0.72)}
 TARGET_R = 2.0
-READINGS = {'target_is_2r': '', 'confirmation_after_candle_3': '', 'price_reached_candle_2_high': '', 'only_the_latest_event_signals': ''}
+READINGS = {'target_is_2r': '', 'confirmation_after_candle_3': '', 'price_reached_candle_2_high': '', 'only_the_latest_event_signals': '', 'entry_window_is_the_entry_moment': ''}
 
 def _entry(symbol, timeframe, rule, passed, reason=None, kind='condition', detail='', facts=None):
     return LogEntry(week=None, day=None, kind=kind, rule=rule, passed=passed, bias=None, detail=detail, symbol=symbol, timeframe=timeframe, reason=reason, facts=facts or {})
@@ -24,7 +23,7 @@ def check_entry(label, full, closed, confirm_full, confirm_closed, now, symbol, 
     log = [_entry(symbol, tf, 'dls_readings', True, kind='ambiguity', detail='strictest reading applied where the rules are unclear', facts={'readings': {**dls.READINGS, **READINGS, **no_trade.READINGS}})]
     o, h, l, c = _arrays(closed)
     ts = closed.index
-    completed, rejections = dls.find_dls(o, h, l, c, _complete(closed), during_session(closed))
+    completed, rejections = dls.find_dls(o, h, l, c, _complete(closed))
     last = len(c) - 1
     log += [_entry(symbol, tf, 'dls_setup', False, reason=reason, facts={'candle1': ts[k1], 'candle': ts[k]}) for reason, k1, k in rejections if k == last]
     if not completed:
