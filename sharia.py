@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 log = logging.getLogger('sharia')
 SHARIA_LIMITS = {'debt': ('الدين اللي عليه فايدة / القيمة السوقية', 30), 'cash': ('الكاش والأوراق اللي عليها فايدة / القيمة السوقية', 30), 'interest_income': ('دخل الفوايد / إجمالي الإيرادات', 5)}
-EXCLUDED = ('bank', 'insurance', 'savings institution', 'finance', 'lending', 'mortgage', 'investment', 'real estate investment trust', 'beer', 'wine', 'liquor', 'distiller', 'tobacco', 'cigarette', 'casino', 'gaming', 'gambling', 'lottery', 'racetrack', 'financial services', 'reit', 'brewer', 'healthcare plans', 'credit services')
+EXCLUDED = ('bank', 'insurance', 'savings institution', 'finance', 'lending', 'mortgage', 'investment', 'real estate investment trust', 'beer', 'wine', 'liquor', 'beverages: alcoholic', 'distiller', 'tobacco', 'cigarette', 'managed health care', 'casino', 'gaming', 'gambling', 'lottery', 'racetrack', 'financial services', 'reit', 'brewer', 'healthcare plans', 'credit services')
 SHARIA_FIELDS = ('market_cap', 'debt', 'cash', 'interest_income', 'revenue')
 SHARIA_CACHE = 'sharia.json'
 SHARIA_REFRESH = pd.Timedelta(days=7)

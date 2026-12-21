@@ -14,7 +14,7 @@ from bot_commands import handle_commands
 from chart import draw_chart
 from follow_up import follow_up, open_symbols, record_trade, second_trade_blocked
 from log_page import render_log_page, summary_text, update_day
-from universe import build_pass_list, fetch_rows, load_mc_on, load_range
+from universe import LIST_CACHE, build_pass_list, fetch_rows, fetch_stock_rows, fetch_tradingview_rows, load_mc_on, load_range
 from notify import TelegramNotifier, format_chart_caption, format_market_open, format_mc_digest, format_message
 from scan import scan
 from scan_result import ScanResult
@@ -345,13 +345,15 @@ def pass_symbols(use_universe: bool, watchlist: Path) -> PassPlan:
             log.error('telegram commands failed: %r', error)
     low, high = load_range(SETTINGS)
     try:
-        stocks = build_pass_list(fetch_rows(), SETTINGS, pd.Timestamp.now(tz=NY))
+        now = pd.Timestamp.now(tz=NY)
+        rows, list_warning = fetch_stock_rows(SETTINGS.with_name(LIST_CACHE), now, fetch_rows, fetch_tradingview_rows)
+        stocks = build_pass_list(rows, SETTINGS, now)
     except Exception as error:
         log.error('stock list failed, scanning the watchlist instead: %r', error)
         return PassPlan(load_watchlist(watchlist), [f'رادار: قايمة الأسهم فشلت ({error!r})، الدورة اشتغلت على الـ watchlist بدل نطاق السعر.'])
     print(f'price range {low:g}-{high:g}: {len(stocks.symbols)} stocks')
     print(stocks.sharia.line())
-    return PassPlan(stocks.symbols, [stocks.sharia.warning()] if stocks.sharia.warning() else [])
+    return PassPlan(stocks.symbols, [w for w in (list_warning, stocks.sharia.warning()) if w])
 
 def main(argv: list[str] | None=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

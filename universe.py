@@ -1,15 +1,24 @@
 import json
+import logging
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 import requests
 from sharia import EXCLUDED, SHARIA_CACHE, ShariaFilter, ShariaReport, fetch_fundamentals
 SCREENER = 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true'
+TV_SCANNER = 'https://scanner.tradingview.com/america/scan'
+TV_COLUMNS = ('name', 'close', 'volume', 'sector', 'industry', 'type', 'typespecs')
+LIST_CACHE = 'stock_list.json'
+ROW_FIELDS = ('symbol', 'name', 'lastsale', 'volume', 'sector', 'industry')
+MIN_LISTED = 100
+SAVED_MAX_AGE = timedelta(days=3)
 DEFAULT_MIN, DEFAULT_MAX = (0.5, 10000.0)
 DEFAULT_LIMIT = 400
 MIN_VOLUME = 500000
 EXCLUDED_SYMBOLS = {'AGCC', 'CLOV'}
 SHARE_NAMES = ('common stock', 'ordinary share', 'american depositary', 'class a', 'class b')
 NOT_SHARES = ('warrant', 'right', 'unit', 'preferred', 'notes', 'debenture', 'depositary share representing')
+log = logging.getLogger('universe')
 
 def _price(row: dict) -> float | None:
     try:
@@ -53,6 +62,53 @@ def fetch_rows(get=requests.get) -> list[dict]:
     response = get(SCREENER, headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'}, timeout=30)
     response.raise_for_status()
     return response.json()['data']['rows']
+
+def fetch_tradingview_rows(post=requests.post) -> list[dict]:
+    query = {'filter': [{'left': 'exchange', 'operation': 'in_range', 'right': ['NASDAQ', 'NYSE', 'AMEX']}, {'left': 'volume', 'operation': 'egreater', 'right': MIN_VOLUME}], 'columns': list(TV_COLUMNS), 'range': [0, 10000]}
+    response = post(TV_SCANNER, json=query, headers={'User-Agent': 'Mozilla/5.0'}, timeout=30)
+    response.raise_for_status()
+    rows = []
+    for item in response.json()['data']:
+        stock = dict(zip(TV_COLUMNS, item['d']))
+        if stock['type'] == 'dr' or (stock['type'] == 'stock' and 'common' in (stock['typespecs'] or [])):
+            rows.append({'symbol': stock['name'], 'name': 'Common Stock', 'lastsale': stock['close'], 'volume': stock['volume'], 'sector': stock['sector'], 'industry': stock['industry']})
+    return rows
+
+def _load_list(cache: Path, now) -> tuple[list, str, timedelta] | None:
+    data = _settings(cache)
+    try:
+        rows, source, age = (data['rows'], data['source'], now - datetime.fromisoformat(data['saved']))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (rows, source, age) if isinstance(rows, list) and rows else None
+
+def fetch_stock_rows(cache: Path, now, nasdaq, tradingview) -> tuple[list[dict], str]:
+
+    def fetched(source, name: str) -> list[dict]:
+        rows = source()
+        if sum((_price(row) is not None and bool(row.get('name')) for row in rows or [])) < MIN_LISTED:
+            raise ValueError(f'{name}: not a whole list')
+        try:
+            _save_settings(cache, source=name, saved=now.isoformat(), rows=[{field: row.get(field) for field in ROW_FIELDS} for row in rows])
+        except OSError as error:
+            log.error('stock list not saved: %r', error)
+        return rows
+
+    def warning(origin: str, age: timedelta) -> str:
+        return f'رادار: قايمة Nasdaq فشلت ({failure})، القايمة من {origin}، عمرها {int(age.total_seconds() // 3600)} ساعة.'
+    try:
+        return (fetched(nasdaq, 'Nasdaq'), '')
+    except Exception as error:
+        failure = repr(error)
+    saved = _load_list(cache, now)
+    if saved is None or saved[1] != 'Nasdaq' or saved[2] > SAVED_MAX_AGE:
+        try:
+            return (fetched(tradingview, 'TradingView'), warning('TradingView مباشرة', timedelta()))
+        except Exception as error:
+            if saved is None:
+                raise RuntimeError(f'Nasdaq: {failure}; TradingView: {error!r}') from error
+    rows, source, age = saved
+    return (rows, warning(f'آخر نسخة محفوظة من {source}', age))
 
 def _settings(path: Path) -> dict:
     try:
