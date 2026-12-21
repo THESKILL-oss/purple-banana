@@ -1,4 +1,5 @@
 import datetime as dt
+import functools
 from dataclasses import dataclass
 import numpy as np
 import candles
@@ -46,6 +47,7 @@ def _entry(friday, target, rule, bias, detail):
 def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list[Bar]=()) -> list[LogEntry]:
     if len(weekly) < 2:
         return [LogEntry(friday, target, 'decision', 'no-history', False, NO_ALERT, 'needs two earlier weekly candles')]
+    all_daily = tuple(daily)
     daily = [d for d in daily if d.date < target]
     prev_of = {d.date: daily[n - 1] for n, d in enumerate(daily) if n}
     monday = friday - dt.timedelta(days=4)
@@ -71,7 +73,7 @@ def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list
     if last.close < base.low:
         state, flips = _walk(week_days, prev_of, NO_ALERT, last.high, last.low, True)
         return _flip_result(friday, target, 'protocol-4', NO_ALERT, state, flips, 'last weekly candle closed by body below the base low: sell week, no alert', 'daily manipulation candle closing by body beyond last week')
-    return _rejection(friday, target, last, base, daily)
+    return _rejection(friday, target, last, base, daily, all_daily)
 
 def _flip_result(friday, target, rule, original, state, flips, text, flip_text):
     if flips:
@@ -81,15 +83,19 @@ def _flip_result(friday, target, rule, original, state, flips, text, flip_text):
         text += f": bias is now {('buy' if state == BUY else 'no alert')}"
     return [_entry(friday, target, rule_out, state, text)]
 
-def _rejection(friday, target, last, base, daily):
+@functools.lru_cache(maxsize=16)
+def _daily_spms(all_daily: tuple) -> tuple:
+    o, h, l, c = (np.array([getattr(d, k) for d in all_daily], dtype=float) for k in ('open', 'high', 'low', 'close'))
+    return tuple(find_spms(o, h, l, c)[0])
+
+def _rejection(friday, target, last, base, daily, all_daily):
     took_high, took_low = (last.high >= base.high, last.low <= base.low)
     if took_high and took_low:
         return [_entry(friday, target, 'protocol-rejection', NO_ALERT, 'weekly candle took both sides of its base and closed inside: no trading this week')]
     if took_high:
         return [_entry(friday, target, 'protocol-rejection', NO_ALERT, 'weekly rejection candle took the base high and closed back inside: sell week, no alert')]
     since = last.date - dt.timedelta(days=4)
-    o, h, l, c = (np.array([getattr(d, k) for d in daily], dtype=float) for k in ('open', 'high', 'low', 'close'))
-    spms, _ = find_spms(o, h, l, c) if len(daily) > 1 else ([], [])
+    spms = [s for s in _daily_spms(all_daily) if s.signal < len(daily)]
     signal = daily[spms[-1].signal] if spms and spms[-1].direction == 'bullish' else None
     if signal is not None and signal.date >= since:
         return [_entry(friday, target, 'protocol-5', BUY, f'weekly rejection candle took the base low and closed back inside, then a bullish daily SPM signalled on {signal.date}: buy from the next day')]

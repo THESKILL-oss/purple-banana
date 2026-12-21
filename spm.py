@@ -65,9 +65,11 @@ def _setup(o, h, l, c, inside, start, t):
     idx2 = start + int(np.argmin(l[start:t]))
     if l[t] < l[idx2]:
         return None
+    reached = h[idx2]
     for k in range(idx2 - 1, -1, -1):
-        high_not_reached = h[k] > h[k + 1:idx2 + 1].max()
+        high_not_reached = h[k] > reached
         engulfed = c[idx2] > max(o[k], c[k])
         if high_not_reached and (not engulfed) and (not inside[k]):
             return (k, idx2)
+        reached = max(reached, h[k])
     return None
