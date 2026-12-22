@@ -7,7 +7,8 @@ import requests
 from sharia import EXCLUDED, SHARIA_CACHE, ShariaFilter, ShariaReport, fetch_fundamentals
 SCREENER = 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true'
 TV_SCANNER = 'https://scanner.tradingview.com/america/scan'
-TV_COLUMNS = ('name', 'close', 'volume', 'sector', 'industry', 'type', 'typespecs')
+TV_VOLUME = 'average_volume_10d_calc'
+TV_COLUMNS = ('name', 'close', TV_VOLUME, 'sector', 'industry', 'type', 'typespecs')
 LIST_CACHE = 'stock_list.json'
 ROW_FIELDS = ('symbol', 'name', 'lastsale', 'volume', 'sector', 'industry')
 MIN_LISTED = 100
@@ -64,14 +65,14 @@ def fetch_rows(get=requests.get) -> list[dict]:
     return response.json()['data']['rows']
 
 def fetch_tradingview_rows(post=requests.post) -> list[dict]:
-    query = {'filter': [{'left': 'exchange', 'operation': 'in_range', 'right': ['NASDAQ', 'NYSE', 'AMEX']}, {'left': 'volume', 'operation': 'egreater', 'right': MIN_VOLUME}], 'columns': list(TV_COLUMNS), 'range': [0, 10000]}
+    query = {'filter': [{'left': 'exchange', 'operation': 'in_range', 'right': ['NASDAQ', 'NYSE', 'AMEX']}, {'left': TV_VOLUME, 'operation': 'egreater', 'right': MIN_VOLUME}], 'columns': list(TV_COLUMNS), 'range': [0, 10000]}
     response = post(TV_SCANNER, json=query, headers={'User-Agent': 'Mozilla/5.0'}, timeout=30)
     response.raise_for_status()
     rows = []
     for item in response.json()['data']:
         stock = dict(zip(TV_COLUMNS, item['d']))
         if stock['type'] == 'dr' or (stock['type'] == 'stock' and 'common' in (stock['typespecs'] or [])):
-            rows.append({'symbol': stock['name'], 'name': 'Common Stock', 'lastsale': stock['close'], 'volume': stock['volume'], 'sector': stock['sector'], 'industry': stock['industry']})
+            rows.append({'symbol': stock['name'], 'name': 'Common Stock', 'lastsale': stock['close'], 'volume': stock[TV_VOLUME], 'sector': stock['sector'], 'industry': stock['industry']})
     return rows
 
 def _load_list(cache: Path, now) -> tuple[list, str, timedelta] | None:
