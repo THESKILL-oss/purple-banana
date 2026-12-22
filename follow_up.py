@@ -3,10 +3,11 @@ import logging
 from pathlib import Path
 import pandas as pd
 from notify import format_follow_up
+from sources import NY
 from timeframes import build_candles
 log = logging.getLogger('follow_up')
 EXPIRY_SESSIONS = 10
-READINGS = {'q2_target_stop_and_move_stop_need_a_print_beyond_them': '', 'q5_no_second_trade_after_breakeven': ''}
+READINGS = {'q2_target_stop_and_move_stop_need_a_print_beyond_them': ''}
 
 def _load(path: Path) -> list[dict]:
     try:
@@ -18,16 +19,19 @@ def _save(path: Path, trades: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(trades, ensure_ascii=False, indent=1), encoding='utf-8')
 
-def record_trade(path: Path, signal) -> None:
+def record_trade(path: Path, signal, first: dict | None=None) -> None:
     trades = _load(path)
     moment = pd.Timestamp(signal.time).isoformat()
-    if any((t['symbol'] == signal.symbol and t['model'] == signal.model and (t['time'] == moment) for t in trades)):
-        return
-    trades.append(dict(symbol=signal.symbol, model=signal.model, entry=signal.entry, stop=signal.stop, target=signal.target, move_stop_price=signal.move_stop_price, time=moment, status='open', sent=[]))
+    if first:
+        for t in trades:
+            if all((t[k] == first[k] for k in ('symbol', 'model', 'time'))):
+                t['second_entry'] = moment
+    if not any((t['symbol'] == signal.symbol and t['model'] == signal.model and (t['time'] == moment) for t in trades)):
+        trades.append(dict(symbol=signal.symbol, model=signal.model, entry=signal.entry, stop=signal.stop, target=signal.target, move_stop_price=signal.move_stop_price, time=moment, status='open', sent=[]))
     _save(path, trades)
 
-def second_trade_blocked(path: Path, symbol: str, when: pd.Timestamp) -> bool:
-    return any((t['symbol'] == symbol and 'move_stop' in t['sent'] and (pd.Timestamp(t['time']) < when) for t in _load(path)))
+def breakeven_trades(path: Path, now: pd.Timestamp) -> list[dict]:
+    return [t for t in _load(path) if 'breakeven' in t['sent'] and (not t.get('second_entry')) and (pd.Timestamp(t['time']).tz_convert(NY).date() == now.tz_convert(NY).date())]
 
 def open_trades(path: Path) -> list[dict]:
     return [t for t in _load(path) if t['status'] == 'open']
@@ -35,19 +39,19 @@ def open_trades(path: Path) -> list[dict]:
 def open_symbols(path: Path) -> set[str]:
     return {t['symbol'] for t in open_trades(path)}
 
-def _events(trade: dict, bars: pd.DataFrame) -> list[str]:
+def trade_events(trade: dict, bars: pd.DataFrame) -> list[tuple[str, pd.Timestamp]]:
     moved, events = (False, [])
-    for _, bar in bars.iterrows():
+    for start, bar in bars.iterrows():
         stop = trade['entry'] if moved else trade['stop']
         if bar['low'] < stop:
-            events.append('breakeven' if moved else 'stop')
+            events.append(('breakeven' if moved else 'stop', start))
             break
         if bar['high'] > trade['target']:
-            events.append('target')
+            events.append(('target', start))
             break
         if not moved and bar['high'] > trade['move_stop_price']:
             moved = True
-            events.append('move_stop')
+            events.append(('move_stop', start))
     return events
 
 def _bars(candles, since: pd.Timestamp, now: pd.Timestamp) -> pd.DataFrame:
@@ -62,7 +66,7 @@ def follow_up(path: Path, candles_by_symbol: dict, source, notifier, now: pd.Tim
         symbol, since = (trade['symbol'], pd.Timestamp(trade['time']))
         try:
             candles = candles_by_symbol.get(symbol) or build_candles(source, symbol)
-            events = _events(trade, _bars(candles, since, now))
+            events = [event for event, _ in trade_events(trade, _bars(candles, since, now))]
         except Exception as error:
             log.error('%s: follow-up failed: %r', symbol, error)
             failed[symbol] = repr(error)

@@ -1,7 +1,7 @@
 import arabic_reshaper
 import pandas as pd
 from bidi.algorithm import get_display
-from notify import FRAME_AR, riyadh
+from notify import frame_phrase, riyadh
 from scan_result import Signal
 from timeframes import CandleSet
 _BEFORE = 5
@@ -19,10 +19,9 @@ def draw_chart(signal: Signal, candles: CandleSet, path) -> None:
     import matplotlib
     matplotlib.use('Agg')
     from matplotlib import pyplot as plt
-    two_hours = signal.model.startswith('H2')
-    frame = candles.h2 if two_hours else candles.h1
-    pattern = next((e.facts for e in signal.log if e.rule == 'dls'))
-    first = max(0, frame.index.get_loc(pattern['candle1']) - _BEFORE)
+    frame = getattr(candles, signal.frame)
+    pattern = next((e.facts for e in signal.log if e.rule in ('dls', 'second_entry')))
+    first = max(0, frame.index.get_loc(pattern.get('candle1', pattern.get('ec'))) - _BEFORE)
     view = frame.iloc[first:frame.index.searchsorted(pd.Timestamp(signal.time), side='right')]
     at = view.index.get_loc
     with plt.rc_context({'font.family': _FONT}):
@@ -39,12 +38,15 @@ def draw_chart(signal: Signal, candles: CandleSet, path) -> None:
                 x = at(moment)
                 y = view['high' if above else 'low'].iloc[x]
                 ax.annotate(label, (x, y), xytext=(0, 38 if above else -38), textcoords='offset points', ha='center', va='bottom' if above else 'top', color=_MARK, fontsize=17, fontweight='bold', arrowprops={'arrowstyle': '->', 'color': _MARK, 'linewidth': 2})
-            mark(pattern['candle1'], '1', above=False)
-            mark(pattern['candle2'], '2', above=True)
-            for shift in pattern['shifts']:
-                mark(shift, _arabic('انتقال'), above=True)
-            mark(pattern['candle3'], '3', above=False)
-            ax.hlines(view['low'].iloc[at(pattern['candle1'])], at(pattern['candle1']), at(pattern['candle3']) + 1, color='#90caf9', linestyle='--', linewidth=1)
+            if 'candle1' in pattern:
+                mark(pattern['candle1'], '1', above=False)
+                mark(pattern['candle2'], '2', above=True)
+                for shift in pattern['shifts']:
+                    mark(shift, _arabic('انتقال'), above=True)
+                mark(pattern['candle3'], '3', above=False)
+                ax.hlines(view['low'].iloc[at(pattern['candle1'])], at(pattern['candle1']), at(pattern['candle3']) + 1, color='#90caf9', linestyle='--', linewidth=1)
+            else:
+                mark(pattern['ec'], _arabic('ابتلاعية'), above=False)
             end = len(view) - 1
             right = end + max(3, len(view) * 0.15)
             for label, price, color in (('الدخول', signal.entry, 'white'), ('الوقف', signal.stop, _DOWN), ('الهدف', signal.target, _UP)):
@@ -66,8 +68,7 @@ def draw_chart(signal: Signal, candles: CandleSet, path) -> None:
                 spine.set_color('#555')
             ax.grid(color='#222')
             ax.set_axisbelow(True)
-            timeframe = 'ال' + FRAME_AR['h2' if two_hours else 'h1']
-            ax.set_title(_arabic(f'{signal.symbol} - {timeframe} - توقيت السعودية'), color='white', fontsize=14)
+            ax.set_title(_arabic(f'{signal.symbol} - {frame_phrase(signal.frame)} - توقيت السعودية'), color='white', fontsize=14)
             fig.tight_layout()
             fig.savefig(path, format='png', facecolor='black')
         finally:

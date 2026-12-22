@@ -9,7 +9,7 @@ from sources import NY
 _CONFIRMATION_OF = {'30m': 'h2', '15m': 'h1'}
 _MAX_IN_TEXT = 6
 _MAX_MESSAGE = 4096
-_WHY = {'no_trade_6_1': 'فاتت 7 شمعات من غير ما السعر يطلع', 'no_trade_6_3': 'السهم وصل قمة أو قاع يومي، والنموذج ده مش مسموح هناك', 'no_trade_6_4': 'شمعة 2 كانت هابطة قوية ومفيش شمعة صاعدة ابتلعتها', 'no_trade_6_5': 'شمعة 3 قفلت فوق فجوة هابطة', 'no_trade_6_7': 'قاع شمعة 1 اتلمس قبل شمعة 3', 'no_confirmation_candles': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm_after_candle_3': 'لسه مفيش تأكيد على الفريم الصغير', 'price_reached_candle_2_high': 'السعر وصل قمة شمعة 2 قبل التأكيد', 'next_candle_not_open': 'مستني الشمعة الجاية تفتح', 'entry_not_above_stop': 'سعر الدخول طلع تحت الوقف', 'stale': 'وقت الدخول فات', 'outside_entry_window': 'وقت الدخول برّه 2:15 لحد 11:00 بتوقيت نيويورك'}
+_WHY = {'no_trade_6_1': 'فاتت 7 إغلاقات يومية من غير ما السعر يطلع', 'no_trade_6_2': 'شمعة 4 ساعات اللي قبل النموذج صاعدة وأكبر من مجموع الثلاث اللي قبلها', 'no_trade_6_3': 'السهم وصل قمة أو قاع يومي، والنموذج ده مش مسموح هناك', 'no_trade_6_4': 'شمعة 2 كانت هابطة قوية والشمعة اللي بعدها ما ابتلعتهاش', 'no_trade_6_5': 'شمعة 3 قفلت فوق فجوة هابطة', 'no_trade_6_7': 'قاع شمعة 1 اتلمس قبل شمعة 3', 'no_confirmation_candles': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm': 'لسه مفيش تأكيد على الفريم الصغير', 'no_spm_after_candle_3': 'لسه مفيش تأكيد على الفريم الصغير', 'price_reached_candle_2_high': 'السعر وصل قمة شمعة 2 قبل التأكيد', 'next_candle_not_open': 'مستني الشمعة الجاية تفتح', 'entry_not_above_stop': 'سعر الدخول طلع تحت الوقف', 'stale': 'وقت الدخول فات', 'outside_entry_window': 'وقت الدخول برّه 2:15 لحد 11:00 بتوقيت نيويورك'}
 
 def _ny_date(moment) -> str:
     t = pd.Timestamp(moment)
@@ -59,7 +59,7 @@ def update_day(path: Path, result: ScanResult, scanned: int, now: pd.Timestamp) 
     for key, miss in _near_misses(result, date).items():
         if miss['why'] != 'stale' or key not in day['near']:
             day['near'][key] = miss
-    signalled = {(s['symbol'], s['model'][:2].lower()) for s in day['signals'].values()}
+    signalled = {(s['symbol'], s['model'].split()[0].lower()) for s in day['signals'].values()}
     day['near'] = {k: m for k, m in day['near'].items() if (m['symbol'], m['timeframe']) not in signalled}
     for a in result.alerts:
         if _ny_date(a.candle_time) == date:

@@ -9,12 +9,16 @@ TRADINGVIEW = 'https://www.tradingview.com/chart/?symbol={symbol}'
 RIYADH = 'Asia/Riyadh'
 WEEKDAYS_AR = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد']
 DIVIDER = '━' * 14
+SECOND_ENTRY_AR = 'دخول ثاني بعد التعادل: شمعة ابتلاعية على فريم 15 دقيقة'
 LOSS_LINE = '⚠️ الخسارة واردة، وصفقة رابحة بتعوّض خسارتين'
-FRAME_AR = {'h1': 'ساعة', 'h2': 'ساعتين', '4h': '4 ساعات', 'daily': 'يومي'}
+FRAME_AR = {'h1': 'ساعة', 'h2': 'ساعتين', 'm30': '30 دقيقة', 'm15': '15 دقيقة', '4h': '4 ساعات', 'daily': 'يومي'}
 
 def riyadh(moment) -> pd.Timestamp:
     t = pd.Timestamp(moment)
     return (t.tz_localize(NY) if t.tzinfo is None else t).tz_convert(RIYADH)
+
+def frame_phrase(frame: str) -> str:
+    return f'فريم {FRAME_AR[frame]}' if frame.startswith('m') else f'ال{FRAME_AR[frame]}'
 
 def saudi_time(moment) -> str:
     t = riyadh(moment)
@@ -40,9 +44,11 @@ def _why(signal: Signal) -> list[str]:
         lines.append('• الأسبوع: شراء')
     if any((e.rule == 'spm_bullish' and e.passed for e in signal.log)):
         lines.append('• فريم 4 ساعات: صاعد')
+    if any((e.rule == 'second_entry' for e in signal.log)):
+        return [*lines, f'• {SECOND_ENTRY_AR}']
     engulfing = ' مع شمعة ابتلاعية' if signal.model.endswith('+ EC') else ''
-    frame = FRAME_AR[signal.model.split()[0].lower()]
-    lines.append(f'• نموذج الدخول: DLS على ال{frame}{engulfing}')
+    frame = frame_phrase(signal.frame)
+    lines.append(f'• نموذج الدخول: DLS على {frame}{engulfing}')
     return lines
 
 def format_message(signal: Signal) -> str:

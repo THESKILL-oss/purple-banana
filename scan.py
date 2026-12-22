@@ -13,7 +13,7 @@ from timeframes import CandleSet, session_close
 _DAY = dt.timedelta(days=1)
 _WINDOW = (dt.time(2, 15), dt.time(11, 0))
 
-def _in_entry_window(moment: pd.Timestamp) -> bool:
+def in_entry_window(moment: pd.Timestamp) -> bool:
     return _WINDOW[0] <= moment.tz_convert(NY).time() <= _WINDOW[1]
 
 def closed(bars: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
@@ -75,32 +75,45 @@ def _bias_path(candles: CandleSet, target: dt.date) -> _BiasPath:
 def session_bias(candles: CandleSet, target: dt.date) -> LogEntry:
     return _bias_path(candles, target).log[-1]
 
-def scan(candles: CandleSet, now: pd.Timestamp, symbol: str='') -> ScanResult:
-    now = now.tz_convert(NY)
-    target = next_session(now)
-    bias = _bias_path(candles, target)
-    this_friday, daily = (bias.this_friday, bias.daily)
-    log: list[LogEntry] = list(bias.log)
+@dataclasses.dataclass(frozen=True)
+class Gates:
+    passed: bool
+    entries: list[LogEntry]
+    bias_is_buy: bool
+    log: list[LogEntry]
+    daily: list[Bar]
+    h4: pd.DataFrame
+
+def buy_gates(candles: CandleSet, now: pd.Timestamp, symbol: str='') -> Gates:
+    bias = _bias_path(candles, next_session(now))
     h4 = closed(candles.h4, now)
     spm_log = check_spm(h4, symbol, '4h')
-    log += spm_log
-    signals = []
-    gates = [e for e in log if e.kind == 'decision' and e.week == this_friday and e.passed]
-    alerts = _mc_alerts(symbol, daily, closed(candles.h4, now)) if gates else []
-    gates += [e for e in spm_log if e.rule == 'spm_bullish' and e.passed]
+    log = [*bias.log, *spm_log]
+    entries = [e for e in log if e.kind == 'decision' and e.week == bias.this_friday and e.passed]
+    bias_is_buy = bool(entries)
     spm_gate = next((e for e in spm_log if e.rule == 'spm_bullish' and e.passed), None)
-    daily_closed = candles.daily[candles.daily.index < pd.Timestamp(target, tz=NY)]
-    rejected, gate_rules = (False, [])
+    rejected = False
     if spm_gate:
-        ctx = no_trade.GateContext(*(h4[k].to_numpy() for k in ('open', 'high', 'low', 'close')), h4.index, h4.index.get_loc(spm_gate.facts['signal']))
+        ctx = no_trade.GateContext(*(h4[k].to_numpy() for k in ('open', 'high', 'low', 'close')), h4.index)
         gate_rules, rejected = no_trade.evaluate(no_trade.GATE_RULES, ctx, symbol, '4h')
         log += gate_rules
-    if len(gates) == 2 and (not rejected):
-        for label, full, confirm in (('H2', candles.h2, candles.m30), ('H1', candles.h1, candles.m15)):
+        entries += [spm_gate, *gate_rules]
+    return Gates(bias_is_buy and spm_gate is not None and (not rejected), entries, bias_is_buy, log, bias.daily, h4)
+
+def scan(candles: CandleSet, now: pd.Timestamp, symbol: str='') -> ScanResult:
+    now = now.tz_convert(NY)
+    gates = buy_gates(candles, now, symbol)
+    log = list(gates.log)
+    signals = []
+    alerts = _mc_alerts(symbol, gates.daily, gates.h4) if gates.bias_is_buy else []
+    daily_closed = candles.daily[candles.daily.index < pd.Timestamp(next_session(now), tz=NY)]
+    if gates.passed:
+        frames = (('H2', candles.h2, candles.m30), ('H1', candles.h1, candles.m15), ('M30', candles.m30, None), ('M15', candles.m15, None))
+        for label, full, confirm in frames:
             started = full[full.index <= now]
-            entries, signal = check_entry(label, started, closed(started, now), confirm[confirm.index <= now], closed(confirm, now), now, symbol, [*gates, *gate_rules], daily_closed)
+            entries, signal = check_entry(label, started, closed(started, now), None if confirm is None else confirm[confirm.index <= now], None if confirm is None else closed(confirm, now), now, symbol, gates.entries, daily_closed, gates.h4)
             log += entries
-            if signal and _in_entry_window(signal.time):
+            if signal and in_entry_window(signal.time):
                 signals.append(signal)
             elif signal:
                 log.append(LogEntry(week=None, day=None, kind='condition', rule='entry_window', passed=False, bias=None, detail='', symbol=symbol, timeframe=label.lower(), reason='outside_entry_window', facts={'time': signal.time}))

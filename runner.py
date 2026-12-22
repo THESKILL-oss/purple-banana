@@ -12,12 +12,13 @@ from pathlib import Path
 import pandas as pd
 from bot_commands import handle_commands
 from chart import draw_chart
-from follow_up import follow_up, open_symbols, record_trade, second_trade_blocked
+from follow_up import breakeven_trades, follow_up, open_symbols, record_trade
 from log_page import render_log_page, summary_text, update_day
 from universe import LIST_CACHE, build_pass_list, fetch_rows, fetch_stock_rows, fetch_tradingview_rows, load_mc_on, load_range
 from notify import TelegramNotifier, format_chart_caption, format_market_open, format_mc_digest, format_message
 from scan import scan
 from scan_result import ScanResult
+from second_entry import second_entry
 from sources import NY, CandleSource
 from timeframes import build_candles, session_is_open
 from tradingview import TradingViewSource
@@ -89,7 +90,7 @@ def _scan_times(since: pd.Timestamp | None, now: pd.Timestamp) -> list[pd.Timest
         return [now]
     start = max(since, now - CATCH_UP)
     times = []
-    boundary = start.floor('15min') + pd.Timedelta(minutes=15)
+    boundary = start.floor('15min')
     while boundary < now:
         times.append(boundary)
         boundary += pd.Timedelta(minutes=15)
@@ -255,8 +256,25 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
     notices: list = []
     merged = ScanResult()
     trades_path = Path(state_path).with_name('trades.json')
-    followed = open_symbols(trades_path)
+    followed = open_symbols(trades_path) | {t['symbol'] for t in breakeven_trades(trades_path, now)}
     built: dict = {}
+
+    def deliver(symbol: str, keys: list[str], item, text: str, method: str) -> bool:
+        if keys[0] in sent:
+            return False
+        if notifier is None:
+            print(f'DRY-RUN would send:\n{text}\n')
+            return False
+        try:
+            getattr(notifier, method)(item)
+        except Exception as error:
+            log.error('%s: send failed: %r', symbol, error)
+            summary.failed[symbol] = repr(error)
+            return False
+        sent.update(keys)
+        summary.sent += 1
+        _save_sent(state_path, sent)
+        return True
     for outcome in _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn, delay, sleep):
         symbol, candles, result = (outcome.symbol, outcome.candles, outcome.result)
         if symbol in followed and candles is not None:
@@ -266,7 +284,6 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
             summary.failed[symbol] = repr(outcome.error)
             continue
         summary.ok += 1
-        result.signals = [s for s in result.signals if not second_trade_blocked(trades_path, s.symbol, s.time)]
         merged.signals += result.signals
         merged.alerts += result.alerts
         merged.log += result.log
@@ -280,22 +297,9 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
         summary.signals_found += len(result.signals)
         summary.alerts_found += len(result.alerts)
         for keys, item, text, method in items:
-            if keys[0] in sent:
-                continue
-            if notifier is None:
-                print(f'DRY-RUN would send:\n{text}\n')
-                continue
-            try:
-                getattr(notifier, method)(item)
-            except Exception as error:
-                log.error('%s: send failed: %r', symbol, error)
-                summary.failed[symbol] = repr(error)
-                continue
-            sent.update(keys)
-            summary.sent += 1
-            _save_sent(state_path, sent)
-            if method == 'send_signal':
+            if deliver(symbol, keys, item, text, method) and method == 'send_signal':
                 record_trade(trades_path, item)
+                built[symbol] = candles
                 _send_chart(notifier, item, candles)
     _announce_open(notifier, summary, sent, state_path, now)
     if notices:
@@ -311,6 +315,28 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
     follow_sent, follow_failed = follow_up(trades_path, built, source, notifier, now)
     summary.sent += follow_sent
     summary.failed.update(follow_failed)
+    moments = _scan_times(since, now)
+    for trade in breakeven_trades(trades_path, now):
+        symbol = trade['symbol']
+        if symbol not in built or symbol not in symbols:
+            continue
+        try:
+            found = second_entry(built[symbol], trade, now)
+        except Exception as error:
+            log.error('%s: second entry failed: %r', symbol, error)
+            summary.failed[symbol] = repr(error)
+            continue
+        if found is None or not any((found.time <= m < found.time + pd.Timedelta(minutes=15) for m in moments)):
+            continue
+        key = _signal_key(found)
+        if key not in sent:
+            merged.signals.append(found)
+            summary.signals_found += 1
+        told = deliver(symbol, [key], found, format_message(found), 'send_signal')
+        if key in sent:
+            record_trade(trades_path, found, first=trade)
+        if told:
+            _send_chart(notifier, found, built[symbol])
     day = update_day(Path(state_path).with_name('day.json'), merged, summary.ok, now)
     Path(log_path).write_text(render_log_page(day), encoding='utf-8')
     Path(log_path).with_suffix('.txt').write_text(summary_text(day, now), encoding='utf-8')

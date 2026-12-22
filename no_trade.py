@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
 import numpy as np
+import pandas as pd
 import candles
+from timeframes import session_close
 from scan_result import LogEntry
-READINGS = {'6.1_tail_close_is_close_not_above_the_upper_level': '', '6.2_range_is_the_combined_range_of_the_three_candles': '', '6.3_swing_is_the_latest_confirmed_daily_swing_of_either_kind': '', '6.4_reverse_mc_is_the_mirror_of_mc': '', '6.4_engulfing_needs_a_bullish_mc_closing_above_candle_2_open': '', '6.5_fvg_is_the_latest_bearish_gap_after_a_swing_high': '', '6.6_consecutive_means_the_last_three_fvgs_in_a_row': '', '6.7_touch_is_not_fresh': ''}
+READINGS = {'6.1_daily_closes_after_the_dls': '', '6.2_previous_4h_candle_against_the_sum_of_three': '', '6.3_swing_is_the_latest_confirmed_daily_swing_of_either_kind': '', '6.4_reverse_mc_is_the_mirror_of_mc': '', '6.4_the_next_candle_engulfs_candle_2': '', '6.5_fvg_is_the_latest_bearish_gap_after_a_swing_high': '', '6.6_consecutive_means_the_last_three_fvgs_in_a_row': '', '6.7_touch_is_not_fresh': ''}
 
 @dataclass(frozen=True)
 class Verdict:
@@ -20,6 +22,9 @@ class EntryContext:
     dls: object
     timeframe: str = ''
     daily: object = None
+    end3: object = None
+    h4: object = None
+    entry_day: tuple | None = None
 
 @dataclass(frozen=True)
 class GateContext:
@@ -28,13 +33,17 @@ class GateContext:
     l: np.ndarray
     c: np.ndarray
     ts: object
-    signal: int
 
 def daily_swing_reached(ctx: EntryContext) -> Verdict | None:
-    if ctx.daily is None or len(ctx.daily) < 4:
+    if ctx.daily is None or ctx.entry_day is None:
         return None
-    dh, dl, dts = (ctx.daily['high'].to_numpy(), ctx.daily['low'].to_numpy(), ctx.daily.index)
-    k = len(dh) - 1
+    day, high, low = ctx.entry_day
+    before = ctx.daily[ctx.daily.index < day]
+    k = len(before)
+    if k < 3:
+        return None
+    dh, dl = (np.append(before['high'].to_numpy(), high), np.append(before['low'].to_numpy(), low))
+    dts = before.index.append(pd.DatetimeIndex([day]))
     highs = [i for i in range(1, k - 1) if candles.is_swing_high(dh, i)]
     lows = [i for i in range(1, k - 1) if candles.is_swing_low(dl, i)]
     reached = []
@@ -69,36 +78,48 @@ def candle_1_low_fresh(ctx: EntryContext) -> Verdict | None:
 
 def seven_tail_closes_after_dls(ctx: EntryContext) -> Verdict | None:
     d = ctx.dls
+    if ctx.daily is None:
+        return None
+    if ctx.daily.empty:
+        return Verdict(True)
+    days = ctx.daily.index
+    first = days.searchsorted(ctx.end3.normalize())
+    if first < len(days) and days[first].normalize() + session_close(days[first].date()) <= ctx.end3:
+        first += 1
     level, run = (ctx.h[d.level], 0)
-    for k in range(d.candle3 + 1, len(ctx.c)):
-        run = run + 1 if ctx.c[k] <= level else 0
+    for k, close in enumerate(ctx.daily['close'].to_numpy()[first:], first):
+        run = run + 1 if close <= level else 0
         if run >= 7:
-            return Verdict(False, 'seven_tail_closes', {'candle3': ctx.ts[d.candle3], 'seventh': ctx.ts[k]})
+            return Verdict(False, 'seven_tail_closes', {'candle3': ctx.ts[d.candle3], 'seventh': days[k]})
     return Verdict(True)
 
 def reverse_mc_candle_2(ctx: EntryContext) -> Verdict | None:
     d = ctx.dls
     if candles.kind(-ctx.o, -ctx.l, -ctx.h, -ctx.c, d.candle2) != 'MC':
         return None
-    engulfers = [k for k in range(d.candle2 + 1, d.candle3 + 1) if candles.kind(ctx.o, ctx.h, ctx.l, ctx.c, k) == 'MC' and ctx.c[k] > ctx.o[d.candle2]]
-    if engulfers:
-        return Verdict(True, facts={'engulfed_by': ctx.ts[engulfers[0]]})
+    k = d.candle2 + 1
+    if candles.kind(ctx.o, ctx.h, ctx.l, ctx.c, k) in ('EC', 'MC') and ctx.c[k] > ctx.o[d.candle2]:
+        return Verdict(True, facts={'engulfed_by': ctx.ts[k]})
     return Verdict(False, 'reverse_mc_not_engulfed', {'candle2': ctx.ts[d.candle2]})
 
-def big_signal_candle(ctx: GateContext) -> Verdict | None:
-    s = ctx.signal
+def bigger_4h_candle_before_candle_3(ctx: EntryContext) -> Verdict | None:
+    if ctx.h4 is None:
+        return None
+    start = ctx.ts[ctx.dls.candle3]
+    bucket = start.normalize() + pd.Timedelta(hours=start.hour - start.hour % 4)
+    s = ctx.h4.index.searchsorted(bucket) - 1
     if s < 3:
         return None
-    prior = slice(s - 3, s)
-    prior_range = float(ctx.h[prior].max() - ctx.l[prior].min())
-    size = float(ctx.h[s] - ctx.l[s])
-    facts = {'signal': ctx.ts[s], 'range': size, 'previous_three_range': prior_range}
-    return Verdict(False, 'signal_candle_bigger', facts) if size > prior_range else Verdict(True, facts=facts)
+    four = ctx.h4.iloc[s - 3:s + 1]
+    ranges = (four['high'] - four['low']).to_numpy()
+    size, total = (float(ranges[3]), float(ranges[:3].sum()))
+    facts = {'previous_4h': ctx.h4.index[s], 'range': size, 'previous_three_total': total}
+    bullish = four['close'].iloc[3] > four['open'].iloc[3]
+    return Verdict(False, 'signal_candle_bigger', facts) if bullish and size > total else Verdict(True, facts=facts)
 
-def three_fvgs_without_return(ctx: GateContext) -> Verdict | None:
-    s = ctx.signal
+def three_bullish_fvgs(ctx: GateContext) -> Verdict | None:
     gaps = []
-    for i in range(1, s):
+    for i in range(1, len(ctx.l) - 1):
         if ctx.l[i + 1] > ctx.h[i - 1]:
             gaps.append((i, True))
         elif ctx.h[i + 1] < ctx.l[i - 1]:
@@ -106,15 +127,9 @@ def three_fvgs_without_return(ctx: GateContext) -> Verdict | None:
     last = gaps[-3:]
     if len(last) < 3 or not all((bullish for _, bullish in last)):
         return None
-    tops = [float(ctx.l[i + 1]) for i, _ in last]
-    formed = last[-1][0] + 1
-    back = [k for k in range(formed + 1, s + 1) if ctx.l[k] < max(tops)]
-    facts = {'fvg_centres': [ctx.ts[i] for i, _ in last], 'tops': tops}
-    if back:
-        return Verdict(True, facts={**facts, 'returned': ctx.ts[back[0]]})
-    return Verdict(False, 'three_fvgs_no_return', facts)
-ENTRY_RULES = {1: seven_tail_closes_after_dls, 3: daily_swing_reached, 4: reverse_mc_candle_2, 5: bearish_fvg_reversed, 7: candle_1_low_fresh}
-GATE_RULES = {2: big_signal_candle, 6: three_fvgs_without_return}
+    return Verdict(False, 'three_fvgs', {'fvg_centres': [ctx.ts[i] for i, _ in last]})
+ENTRY_RULES = {1: seven_tail_closes_after_dls, 2: bigger_4h_candle_before_candle_3, 3: daily_swing_reached, 4: reverse_mc_candle_2, 5: bearish_fvg_reversed, 7: candle_1_low_fresh}
+GATE_RULES = {6: three_bullish_fvgs}
 
 def evaluate(rules, ctx, symbol, timeframe):
     log = []

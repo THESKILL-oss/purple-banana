@@ -27,6 +27,10 @@ class Signal:
     time: object
     log: list = field(default_factory=list)
 
+    @property
+    def frame(self) -> str:
+        return self.model.split()[0].lower()
+
 @dataclass(frozen=True)
 class McAlert:
     symbol: str
