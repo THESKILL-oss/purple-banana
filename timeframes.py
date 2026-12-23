@@ -125,10 +125,17 @@ def _weekly_from_daily(daily: pd.DataFrame) -> pd.DataFrame:
     out.index = out.index.tz_localize(NY)
     return out
 
+def _deep_h4(source: CandleSource, symbol: str, built: pd.DataFrame) -> pd.DataFrame:
+    if not hasattr(source, 'h4') or built.empty:
+        return built
+    own = _confirmation_candles(source.h4(symbol), 240, extended=True)
+    older = own[own.index <= built.index[0]]
+    return pd.concat([older, built[built.index > older.index[-1]]]) if len(older) else built
+
 def _build_extended(source: CandleSource, symbol: str) -> CandleSet:
     half_hours = _between(source.m30(symbol), EXTENDED_OPEN, EXTENDED_CLOSE)
     daily = _clean_daily(source.daily(symbol))
-    return CandleSet(h1=_extended_candles(half_hours, 1), h2=_extended_candles(half_hours, 2), h4=_extended_candles(half_hours, 4), daily=daily, weekly=_weekly_from_daily(daily), m30=_confirmation_candles(half_hours, 30, extended=True), m15=_confirmation_candles(source.m15(symbol), 15, extended=True))
+    return CandleSet(h1=_extended_candles(half_hours, 1), h2=_extended_candles(half_hours, 2), h4=_deep_h4(source, symbol, _extended_candles(half_hours, 4)), daily=daily, weekly=_weekly_from_daily(daily), m30=_confirmation_candles(half_hours, 30, extended=True), m15=_confirmation_candles(source.m15(symbol), 15, extended=True))
 
 def build_candles(source: CandleSource, symbol: str) -> CandleSet:
     if getattr(source, 'extended_hours', False):

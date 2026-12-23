@@ -12,7 +12,10 @@ TIMEOUT = 20
 HOURLY_BARS = 5000
 M30_BARS = 1500
 M15_BARS = 3000
+H4_BARS = 1500
 DAILY_BARS = 1300
+US_EXCHANGES = ('NASDAQ', 'NYSE', 'AMEX')
+LISTINGS: dict[str, str] = {}
 log = logging.getLogger('tradingview')
 
 def _connect():
@@ -33,16 +36,20 @@ class TradingViewSource:
         self._give_up_after = give_up_after
         self._failures = 0
         self._socket = None
+        self._listing: dict[str, str] = {}
         self._fetched: tuple[str, dict] | None = None
 
     def m30(self, symbol: str) -> pd.DataFrame:
         self._fetched = None
-        frames = {'m30': self._series(symbol, '30', M30_BARS), 'm15': self._series(symbol, '15', M15_BARS), 'daily': self._daily(symbol)}
+        frames = {'m30': self._series(symbol, '30', M30_BARS), 'm15': self._series(symbol, '15', M15_BARS), 'h4': self._series(symbol, '240', H4_BARS), 'daily': self._daily(symbol)}
         self._fetched = (symbol, frames)
         return frames['m30'].copy()
 
     def m15(self, symbol: str) -> pd.DataFrame:
         return self._part(symbol, 'm15', lambda: self._series(symbol, '15', M15_BARS))
+
+    def h4(self, symbol: str) -> pd.DataFrame:
+        return self._part(symbol, 'h4', lambda: self._series(symbol, '240', H4_BARS))
 
     def daily(self, symbol: str) -> pd.DataFrame:
         return self._part(symbol, 'daily', lambda: self._daily(symbol))
@@ -64,21 +71,37 @@ class TradingViewSource:
         if self._failures >= self._give_up_after:
             raise RuntimeError(f'TradingView gave up after {self._failures} failures in a row ({symbol} not asked)')
         try:
-            frame = self._ask(symbol, interval, bars, session)
+            try:
+                frame = self._ask_us(symbol, interval, bars, session)
+            except SymbolNotServed:
+                raise
+            except Exception:
+                self._close()
+                frame = self._ask_us(symbol, interval, bars, session)
         except SymbolNotServed as error:
             log.warning('%s: %s', symbol, error)
             raise
-        except Exception:
+        except Exception as error:
             self._close()
-            try:
-                frame = self._ask(symbol, interval, bars, session)
-            except Exception as error:
-                self._close()
-                self._failures += 1
-                log.warning('%s: TradingView failed: %r', symbol, error)
-                raise
+            self._failures += 1
+            log.warning('%s: TradingView failed: %r', symbol, error)
+            raise
         self._failures = 0
         return frame
+
+    def _ask_us(self, symbol: str, interval: str, bars: int, session: str) -> pd.DataFrame:
+        if ':' in symbol:
+            return self._ask(symbol, interval, bars, session)
+        known = self._listing.get(symbol)
+        for name in [known] if known else [f'{exchange}:{symbol}' for exchange in US_EXCHANGES]:
+            try:
+                frame = self._ask(name, interval, bars, session)
+            except SymbolNotServed as error:
+                failure = error
+                continue
+            self._listing[symbol] = LISTINGS[symbol] = name
+            return frame
+        raise failure
 
     def _ask(self, symbol: str, interval: str, bars: int, session: str) -> pd.DataFrame:
         if self._socket is None:
@@ -108,6 +131,7 @@ class TradingViewSource:
                     for bar in args[1].get('sds', {}).get('s', []):
                         rows[int(bar['v'][0])] = bar['v'][1:6]
                 elif name in ('symbol_error', 'series_error'):
+                    self._send('chart_delete_session', [chart])
                     raise SymbolNotServed(f'TradingView {name} for {symbol}: {args[1:]}')
                 elif name == 'series_completed':
                     self._send('chart_delete_session', [chart])

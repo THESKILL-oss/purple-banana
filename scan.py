@@ -111,9 +111,13 @@ def scan(candles: CandleSet, now: pd.Timestamp, symbol: str='') -> ScanResult:
         frames = (('H2', candles.h2, candles.m30), ('H1', candles.h1, candles.m15), ('M30', candles.m30, None), ('M15', candles.m15, None))
         for label, full, confirm in frames:
             started = full[full.index <= now]
-            entries, signal = check_entry(label, started, closed(started, now), None if confirm is None else confirm[confirm.index <= now], None if confirm is None else closed(confirm, now), now, symbol, gates.entries, daily_closed, gates.h4)
+            finished = closed(started, now)
+            entries, signal = check_entry(label, started, finished, None if confirm is None else confirm[confirm.index <= now], None if confirm is None else closed(confirm, now), now, symbol, gates.entries, daily_closed, gates.h4)
             log += entries
-            if signal and in_entry_window(signal.time):
+            in_window = signal and in_entry_window(signal.time)
+            if in_window and signal.model.endswith('+ EC'):
+                in_window = in_entry_window(finished.index[-1] + pd.Timedelta(hours=finished['hours'].iloc[-1]))
+            if in_window:
                 signals.append(signal)
             elif signal:
                 log.append(LogEntry(week=None, day=None, kind='condition', rule='entry_window', passed=False, bias=None, detail='', symbol=symbol, timeframe=label.lower(), reason='outside_entry_window', facts={'time': signal.time}))

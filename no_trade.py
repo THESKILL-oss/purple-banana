@@ -71,7 +71,7 @@ def candle_1_low_fresh(ctx: EntryContext) -> Verdict | None:
     d = ctx.dls
     if not d.ec:
         return None
-    touched = [k for k in range(d.candle1 + 1, d.candle3) if ctx.l[k] <= ctx.l[d.candle1] and k not in d.earlier_sweeps]
+    touched = [k for k in range(d.candle1 + 1, d.candle3) if ctx.l[k] <= ctx.l[d.candle1]]
     if touched:
         return Verdict(False, 'candle_1_low_touched', {'candle1': ctx.ts[d.candle1], 'touched_by': ctx.ts[touched[0]]})
     return Verdict(True)

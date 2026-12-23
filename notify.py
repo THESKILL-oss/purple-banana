@@ -4,6 +4,7 @@ import pandas as pd
 import requests
 from scan_result import McAlert, Signal
 from sources import NY
+from tradingview import LISTINGS
 API = 'https://api.telegram.org/bot{token}/{method}'
 TRADINGVIEW = 'https://www.tradingview.com/chart/?symbol={symbol}'
 RIYADH = 'Asia/Riyadh'
@@ -61,7 +62,7 @@ def format_market_open(stocks: int, when) -> str:
     return layout('☀️ السوق فتح', [f'البوت شغال وبيفحص {stocks} سهم', 'أول ما تطلع إشارة هتوصلك هنا'], when=when)
 
 def chart_button(symbol: str) -> dict:
-    url = TRADINGVIEW.format(symbol=symbol.replace('-', '.'))
+    url = TRADINGVIEW.format(symbol=LISTINGS.get(symbol, symbol).replace('-', '.'))
     return {'inline_keyboard': [[{'text': '📈 افتح الشارت', 'url': url}]]}
 
 def _r(trade, price: float) -> str:

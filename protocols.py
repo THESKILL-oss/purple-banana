@@ -61,7 +61,10 @@ def _weekly_fvg(weekly: list[Bar], daily: list[Bar], all_daily: tuple, monday: d
 
     def reached(day: Bar, zones: list) -> bool:
         return any((day.low <= top and day.high >= bottom for bottom, top in zones))
-    discount = [gap for gap in live if gap[0] < half]
+
+    def in_discount(day: Bar) -> bool:
+        return day.low < half and reached(day, [gap for gap in live if gap[0] < half])
+    confirms_spm = in_discount if len(gaps) > 2 else lambda day: reached(day, live)
     spms = {s.signal: s for s in _spms_before(daily, all_daily)}
     lows = [d.low for d in daily]
     first = next((n for n, d in enumerate(daily) if d.date > weekly[end].date), len(daily))
@@ -70,11 +73,11 @@ def _weekly_fvg(weekly: list[Bar], daily: list[Bar], all_daily: tuple, monday: d
         if protected is not None and lows[n] < protected:
             swing_allowed, protected, swing_at, spm_at = (False, None, None, None)
         middle = n - 1
-        if swing_allowed and middle >= first and candles.is_swing_low(lows, middle) and (lows[middle] < half) and reached(daily[middle], discount):
+        if swing_allowed and middle >= first and candles.is_swing_low(lows, middle) and in_discount(daily[middle]):
             protected, swing_at = (lows[middle], n)
         if n in spms and spms[n].direction == 'bearish':
             spm_at = None
-        elif n in spms and any((reached(d, live) for d in daily[max(first, spms[n].candle1):n + 1])):
+        elif n in spms and any((confirms_spm(d) for d in daily[max(first, spms[n].candle1):n + 1])):
             spm_at = n
     confirmed = max((n for n in (swing_at, spm_at) if n is not None), default=None)
     if confirmed is None or (confirmed + 1 < len(daily) and daily[confirmed + 1].date < monday):
@@ -98,14 +101,13 @@ def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list
     base_at = len(weekly) - 2
     while inside[base_at]:
         base_at -= 1
-    base = weekly[base_at]
+    base, previous = (weekly[base_at], weekly[-2])
     if inside[-1]:
         count = len(weekly) - 1 - base_at
         if count == 1:
             colour = _colour(base)
             who, flat = ("base candle's colour", 'inside weekly candle with a flat colour: no alert')
         else:
-            previous = weekly[-2]
             colour = BUY if last.close > previous.high else NO_ALERT if last.close < previous.low else None
             who = f'body close of the last of {count} inside candles beyond the previous one'
             flat = f'{count} inside weekly candles and no body close beyond the previous one: no trading'
@@ -114,10 +116,10 @@ def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list
         state, flips = _walk(week_days, prev_of, colour, last.high, last.low, False, repeats=True)
         side = 'buy' if colour == BUY else 'sell, no alert'
         return _flip_result(friday, target, 'protocol-3', colour, state, flips, f'last weekly candle is inside its base: bias follows the {who} ({side})', 'daily body close beyond the line')
-    if last.close > base.high or last.close < base.low:
-        original = BUY if last.close > base.high else NO_ALERT
+    if last.close > previous.high or last.close < previous.low:
+        original = BUY if last.close > previous.high else NO_ALERT
         state, flips = _walk(week_days, prev_of, original, last.high, last.low, True)
-        text = 'last weekly candle closed by body above the base high: buy' if original == BUY else 'last weekly candle closed by body below the base low: sell week, no alert'
+        text = "last weekly candle closed by body above the previous week's high: buy" if original == BUY else "last weekly candle closed by body below the previous week's low: sell week, no alert"
         entry, = _flip_result(friday, target, 'protocol-4', original, state, flips, text, 'daily manipulation candle closing by body beyond last week')
         spms = _spms_before(daily, all_daily)
         if state == BUY and spms and (spms[-1].direction == 'bearish'):
@@ -125,7 +127,7 @@ def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list
             if signalled > flips[-1][0] if flips else signalled >= last.date - dt.timedelta(days=4):
                 return [_entry(friday, target, 'protocol-4.daily-spm', NO_ALERT, f'{entry.detail}; stopped by the bearish daily SPM of {signalled}: no alert')]
         return [entry]
-    return _rejection(friday, target, last, base, daily, all_daily, week_days, prev_of)
+    return _rejection(friday, target, last, previous, daily, all_daily, week_days, prev_of)
 
 def _flip_result(friday, target, rule, original, state, flips, text, flip_text):
     if flips:
@@ -143,10 +145,10 @@ def _daily_spms(all_daily: tuple) -> tuple:
 def _spms_before(daily: list[Bar], all_daily: tuple) -> list:
     return [s for s in _daily_spms(all_daily) if s.signal < len(daily)]
 
-def _rejection(friday, target, last, base, daily, all_daily, week_days, prev_of):
-    took_high, took_low = (last.high >= base.high, last.low <= base.low)
+def _rejection(friday, target, last, previous, daily, all_daily, week_days, prev_of):
+    took_high, took_low = (last.high >= previous.high, last.low <= previous.low)
     if took_high and took_low:
-        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, 'weekly candle took both sides of its base and closed inside: no trading this week')]
+        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, 'weekly candle took both sides of the previous week and closed inside: no trading this week')]
     since = last.date - dt.timedelta(days=4)
     spms = _spms_before(daily, all_daily)
     if took_low:
@@ -158,7 +160,7 @@ def _rejection(friday, target, last, base, daily, all_daily, week_days, prev_of)
     signalled = daily[signal.signal].date if signal is not None else None
     if signalled is None or signalled < since:
         wanted = 'bullish' if took_low else 'bearish'
-        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, f'weekly rejection candle took the base {side} and closed back inside: no trading until a {wanted} daily SPM')]
+        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, f"weekly rejection candle took the previous week's {side} and closed back inside: no trading until a {wanted} daily SPM")]
     fridays = [d for d in daily if since <= d.date <= last.date]
     to_buy = original == NO_ALERT
     for day in (d for d in week_days if d.date > signalled):
@@ -168,5 +170,5 @@ def _rejection(friday, target, last, base, daily, all_daily, week_days, prev_of)
             why = 'body close beyond the rejection Friday candle' if closed_beyond else 'daily MC'
             return [_entry(friday, target, 'protocol-5.flip', turned, f"protocol 5 turned on {day.date} ({why}): bias is now {('buy' if to_buy else 'no alert')}")]
     if original == NO_ALERT:
-        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, 'weekly rejection candle took the base high, then a bearish daily SPM: sell week, no alert')]
-    return [_entry(friday, target, 'protocol-5', BUY, f'weekly rejection candle took the base low and closed back inside, then a bullish daily SPM signalled on {signalled}: buy from the next day')]
+        return [_entry(friday, target, 'protocol-rejection', NO_ALERT, "weekly rejection candle took the previous week's high, then a bearish daily SPM: sell week, no alert")]
+    return [_entry(friday, target, 'protocol-5', BUY, f"weekly rejection candle took the previous week's low and closed back inside, then a bullish daily SPM signalled on {signalled}: buy from the next day")]

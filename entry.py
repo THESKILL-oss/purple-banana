@@ -6,7 +6,7 @@ from scan_result import LogEntry, Signal
 from spm import find_spms
 MODELS = {'H2': ('30m', 0.77, 0.83), 'H1': ('15m', 1.04, 0.72), 'M30': (None, None, 0.72), 'M15': (None, None, 0.72)}
 TARGET_R = 2.0
-READINGS = {'target_is_2r': '', 'confirmation_after_candle_3': '', 'price_reached_candle_2_high': '', 'small_frames_are_ec_only': '', 'only_the_latest_event_signals': '', 'entry_window_is_the_entry_moment': ''}
+READINGS = {'target_is_2r': '', 'confirmation_after_candle_3': '', 'price_reached_candle_2_high': '', 'small_frames_are_ec_only': '', 'only_the_latest_event_signals': '', 'entry_window_needs_the_pattern_and_the_entry_inside': ''}
 
 def _entry(symbol, timeframe, rule, passed, reason=None, kind='condition', detail='', facts=None):
     return LogEntry(week=None, day=None, kind=kind, rule=rule, passed=passed, bias=None, detail=detail, symbol=symbol, timeframe=timeframe, reason=reason, facts=facts or {})
