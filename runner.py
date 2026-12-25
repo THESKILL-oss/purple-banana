@@ -31,6 +31,7 @@ CATCH_UP = pd.Timedelta(hours=4)
 RUN_HOURS = (pd.Timedelta(hours=4), pd.Timedelta(hours=20, minutes=30))
 DEFAULT_DELAY = 1.0
 DEFAULT_WORKERS = 8
+PASS_BUDGET = 12 * 60
 WARN_FAILED_SHARE = 0.1
 WARN_PASS_SECONDS = 14 * 60
 WARN_STALE = pd.Timedelta(minutes=45)
@@ -135,6 +136,7 @@ class RunSummary:
     sent: int = 0
     dry_run: bool = False
     total: int = 0
+    skipped: int = 0
     prepass: float = 0.0
     duration: float = 0.0
 
@@ -209,11 +211,16 @@ class _SourceOnDemand:
             self._source = self._factory()
         return getattr(self._source, name)
 
-def _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn, delay, sleep):
+class _OutOfTime(Exception):
+    pass
+
+def _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn, delay, sleep, deadline):
     thread = threading.local()
 
     def scan_one(symbol: str) -> _Outcome:
         candles = None
+        if time.monotonic() > deadline:
+            return _Outcome(symbol, error=_OutOfTime('not read: the pass ran out of time'))
         try:
             if hasattr(thread, 'source'):
                 if delay:
@@ -247,6 +254,7 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
             raise ValueError('run_once needs a source or a source_factory')
         source = _SourceOnDemand(source_factory)
     started = clock()
+    deadline = time.monotonic() + PASS_BUDGET - prepass_seconds
     summary = RunSummary(dry_run=notifier is None, total=len(symbols), prepass=prepass_seconds)
     if summary.dry_run:
         print('DRY-RUN: no TELEGRAM_BOT_TOKEN set, nothing will be sent')
@@ -275,13 +283,14 @@ def run_once(symbols: list[str], source: CandleSource, notifier, now: pd.Timesta
         summary.sent += 1
         _save_sent(state_path, sent)
         return True
-    for outcome in _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn, delay, sleep):
+    for outcome in _ordered_scans(symbols, source, source_factory, workers, since, now, scan_fn, delay, sleep, deadline):
         symbol, candles, result = (outcome.symbol, outcome.candles, outcome.result)
         if symbol in followed and candles is not None:
             built[symbol] = candles
         if outcome.error is not None:
             log.error('%s: scan failed: %r', symbol, outcome.error)
             summary.failed[symbol] = repr(outcome.error)
+            summary.skipped += isinstance(outcome.error, _OutOfTime)
             continue
         summary.ok += 1
         merged.signals += result.signals
@@ -408,7 +417,7 @@ def main(argv: list[str] | None=None) -> None:
             source = TradingViewSource() if args.workers <= 1 else None
             summary = run_once(plan.symbols, source, notifier, now, since=last_pass, delay=args.delay, state_path=DEFAULT_STATE, log_path=DEFAULT_LOG, workers=args.workers, source_factory=TradingViewSource, admin_notifier=admin, prepass_seconds=prepass, prepass_warnings=tuple(plan.warnings))
             _report(summary)
-            if summary.ok:
+            if summary.ok and (not summary.skipped):
                 last_pass = now
                 _save_last_pass(DEFAULT_STATE, now)
         if not args.loop:

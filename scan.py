@@ -5,7 +5,7 @@ import pandas as pd
 import no_trade
 from candles import kind
 from entry import check_entry
-from protocols import Bar, decide_week
+from protocols import Bar, Days, decide_week
 from scan_result import LogEntry, McAlert, ScanResult
 from spm import check_spm
 from sources import NY
@@ -52,12 +52,13 @@ def _mc_alerts(symbol: str, daily: list[Bar], h4_closed: pd.DataFrame) -> list[M
         alerts.append(McAlert(symbol, '4h', h4_closed.index[-1]))
     return alerts
 
-@functools.lru_cache(maxsize=4)
+@functools.lru_cache(maxsize=32)
 def _bias_log(weekly: tuple, daily: tuple, target: dt.date, this_friday: dt.date) -> tuple:
     log: list[LogEntry] = []
+    days = Days(daily)
     for friday in sorted({w.date for w in weekly} | {this_friday}):
         session = target if friday == this_friday else friday
-        log += decide_week(friday, [w for w in weekly if w.date < friday], session, list(daily))
+        log += decide_week(friday, [w for w in weekly if w.date < friday], session, days)
     return tuple(log)
 
 @dataclasses.dataclass(frozen=True)

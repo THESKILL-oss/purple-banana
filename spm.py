@@ -16,17 +16,31 @@ class Spm:
 
 def find_spms(o, h, l, c, complete=None):
     complete = np.ones(len(c), dtype=bool) if complete is None else complete
-    frames = {'bullish': (o, h, l, c), 'bearish': (-o, -l, -h, -c)}
     inside = candles.inside_flags(h, l)
+    frames = {direction: tuple((np.asarray(a).tolist() for a in arrays)) for direction, arrays in (('bullish', (o, h, l, c)), ('bearish', (-o, -l, -h, -c)))}
+    lowest = dict.fromkeys(frames, (None, 0, 0))
+    found = {direction: {} for direction in frames}
     spms: list[Spm] = []
     rejections = []
     for t in range(1, len(c)):
         for direction, (fo, fh, fl, fc) in frames.items():
             start, blocked = _decline_start(direction, spms[-1] if spms else None)
-            setup = _setup(fo, fh, fl, fc, inside, start, t)
-            if setup is None:
+            if start > t - 1:
                 continue
-            k1, idx2 = setup
+            seen, upto, idx2 = lowest[direction]
+            if seen != start:
+                upto, idx2 = (start + 1, start)
+            for i in range(upto, t):
+                if fl[i] < fl[idx2]:
+                    idx2 = i
+            lowest[direction] = (start, t, idx2)
+            if fl[t] < fl[idx2]:
+                continue
+            if idx2 not in found[direction]:
+                found[direction][idx2] = _candle1(fo, fh, fc, inside, idx2)
+            k1 = found[direction][idx2]
+            if k1 is None:
+                continue
             if fc[t] > fh[k1] and blocked:
                 rejections.append(('alternation', direction, k1, idx2, t))
             elif fc[t] > fh[k1]:
@@ -59,17 +73,12 @@ def _decline_start(direction, last_spm):
         return (last_spm.candle2 + 1, False)
     return (last_spm.signal + 1, True)
 
-def _setup(o, h, l, c, inside, start, t):
-    if start > t - 1:
-        return None
-    idx2 = start + int(np.argmin(l[start:t]))
-    if l[t] < l[idx2]:
-        return None
+def _candle1(o, h, c, inside, idx2):
     reached = h[idx2]
     for k in range(idx2 - 1, -1, -1):
         high_not_reached = h[k] > reached
         engulfed = c[idx2] > max(o[k], c[k])
         if high_not_reached and (not engulfed) and (not inside[k]):
-            return (k, idx2)
+            return k
         reached = max(reached, h[k])
     return None

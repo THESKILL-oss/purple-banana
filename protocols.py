@@ -88,7 +88,7 @@ def _weekly_fvg(weekly: list[Bar], daily: list[Bar], all_daily: tuple, monday: d
 def decide_week(friday: dt.date, weekly: list[Bar], target: dt.date, daily: list[Bar]=()) -> list[LogEntry]:
     if len(weekly) < 2:
         return [LogEntry(friday, target, 'decision', 'no-history', False, NO_ALERT, 'needs two earlier weekly candles')]
-    all_daily = tuple(daily)
+    all_daily = daily if isinstance(daily, Days) else Days(daily)
     daily = [d for d in daily if d.date < target]
     prev_of = {d.date: daily[n - 1] for n, d in enumerate(daily) if n}
     monday = friday - dt.timedelta(days=4)
@@ -136,6 +136,15 @@ def _flip_result(friday, target, rule, original, state, flips, text, flip_text):
     if state != original:
         text += f": bias is now {('buy' if state == BUY else 'no alert')}"
     return [_entry(friday, target, rule_out, state, text)]
+
+class Days(tuple):
+
+    @functools.cached_property
+    def _hash(self) -> int:
+        return super().__hash__()
+
+    def __hash__(self) -> int:
+        return self._hash
 
 @functools.lru_cache(maxsize=16)
 def _daily_spms(all_daily: tuple) -> tuple:
